@@ -1,244 +1,76 @@
 #!/usr/bin/env python3
-"""Draw Wednesday 25 November 2026 as a one-page newspaper front.
+"""Render the front page for Wednesday 25 November 2026.
 
-Everything on the page is fixed text baked into this file, so the
-output is the same on every run: no network, no clock, no dice.
-Run it with an output path, e.g.  python3 generate_image.py /tmp/out.png
+Draws a 1024x1024 newspaper front page, "The World in One Day",
+covering 48 stories verified for that day: 3 heroes, 11 mediums and
+34 briefs, plus a numbers strip, a timeline and a date-check box.
+Run:  python3 generate_image.py   (writes entry.png next to this file)
 """
-
-import sys
+import os
 
 from PIL import Image, ImageDraw, ImageFont
 
-FONT_DIR = "/usr/share/fonts/truetype/dejavu/"
-PAGE_W, PAGE_H = 1024, 1024
-PAPER = (246, 239, 220)
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = os.path.join(HERE, "entry.png")
+
+W, H = 1024, 1024
+MARGIN = 30
+CONTENT = W - 2 * MARGIN  # 964
+
+CREAM = (244, 236, 220)
 INK = (26, 26, 26)
-MUTED = (74, 68, 58)
-RED = (179, 38, 30)
-FAINT = (198, 188, 168)
-CARD_LINE = (205, 196, 176)
+RED = (160, 28, 28)
+MUTED = (96, 86, 72)
+GREEN = (30, 92, 58)
+NAVY = (22, 35, 63)
+DARK = (38, 38, 38)
+PANEL_LINE = (120, 110, 95)
 
-MARGIN = 32
-CONTENT_W = PAGE_W - 2 * MARGIN
-
-
-def _font(kind, size):
-    """kind is one of serif, serif_b, sans, sans_b."""
-    names = {
-        "serif": "DejaVuSerif.ttf",
-        "serif_b": "DejaVuSerif-Bold.ttf",
-        "sans": "DejaVuSans.ttf",
-        "sans_b": "DejaVuSans-Bold.ttf",
-    }
-    return ImageFont.truetype(FONT_DIR + names[kind], int(round(size)))
+SERIF_B = "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"
+SERIF = "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf"
+SANS_B = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+SANS = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 
 
-def _wide(draw, text, font):
-    left, _top, right, _bot = draw.textbbox((0, 0), text, font=font)
-    return right - left
+def font(path, size):
+    try:
+        return ImageFont.truetype(path, size)
+    except OSError:
+        return ImageFont.load_default(size)
 
 
-def _tall(font):
-    ascent, descent = font.getmetrics()
-    return ascent + descent
+# ---------------------------------------------------------------- data
 
-
-def _fit(draw, text, kind, start, limit, floor=8.0, step=0.5):
-    """Largest size at or below start (in 0.5pt steps) fitting limit."""
-    size = float(start)
-    while size > floor:
-        f = _font(kind, size)
-        if _wide(draw, text, f) <= limit:
-            return f, size
-        size -= step
-    return _font(kind, floor), floor
-
-
-def _wrap_fit(draw, text, kind, start, limit, max_lines=2, floor=8.0, step=0.5):
-    """Largest size whose word-wrap stays within max_lines and limit."""
-    size = float(start)
-    while size > floor:
-        f = _font(kind, size)
-        lines = _wrap(draw, text, f, limit)
-        if len(lines) <= max_lines and all(_wide(draw, ln, f) <= limit for ln in lines):
-            return f, size
-        size -= step
-    return _font(kind, floor), floor
-
-
-def _wrap(draw, text, font, limit):
-    words = text.split()
-    lines, cur = [], ""
-    for word in words:
-        trial = (cur + " " + word).strip()
-        if _wide(draw, trial, font) <= limit or not cur:
-            cur = trial
-        else:
-            lines.append(cur)
-            cur = word
-    if cur:
-        lines.append(cur)
-    return lines
-
-
-def _centred(draw, cx, y, text, font, colour):
-    w = _wide(draw, text, font)
-    draw.text((cx - w / 2, y), text, font=font, fill=colour)
-    return _tall(font)
-
-
-def _rule(draw, x0, x1, y, colour=INK, width=1):
-    draw.line([(x0, y), (x1, y)], fill=colour, width=width)
-
-
-# ---------------------------------------------------------------- masthead
-def _masthead(draw, y):
-    small = _font("sans_b", 11)
-    draw.text((MARGIN, y), "WEDNESDAY 25 NOVEMBER 2026", font=small, fill=MUTED)
-    right = "48 STORIES \u00b7 ONE DAY"
-    draw.text((PAGE_W - MARGIN - _wide(draw, right, small), y), right,
-              font=small, fill=MUTED)
-    y += 18
-    title = _font("serif_b", 50)
-    _centred(draw, PAGE_W // 2, y, "THE WORLD IN ONE DAY", title, INK)
-    y += 58
-    sub = _font("serif", 13)
-    _centred(draw, PAGE_W // 2, y,
-             "The world's news, verified against the day's reporting",
-             sub, MUTED)
-    y += 22
-    _rule(draw, MARGIN, PAGE_W - MARGIN, y, INK, 3)
-    y += 5
-    _rule(draw, MARGIN, PAGE_W - MARGIN, y, INK, 1)
-    return y + 10
-
-
-# ------------------------------------------------------------ numbers strip
-NUMBERS = [
+STRIP = [
     ("50,183", "DOW'S CLOSE AFTER THE COMEBACK"),
-    ("\u22123.9%", "NVIDIA'S WEDNESDAY FALL"),
+    ("-3.9%", "NVIDIA'S WEDNESDAY FALL"),
     ("490,334", "RUSSIAN SOLDIERS DEAD"),
     ("1m", "SPACEX SATELLITES AUTHORISED"),
-    ("367\u2013268", "EU PARLIAMENT VOTE"),
+    ("367-268", "EU PARLIAMENT VOTE"),
     ("$94.61", "BRENT AFTER RAS TANURA CLAIM"),
 ]
 
-
-def _numbers(draw, y):
-    cell = CONTENT_W / 6.0
-    num_f = _font("serif_b", 26)
-    lab_f = _font("sans_b", 9)
-    for i, (num, lab) in enumerate(NUMBERS):
-        cx = MARGIN + cell * i + cell / 2
-        _centred(draw, cx, y, num, num_f, RED)
-        lines = _wrap(draw, lab, lab_f, cell - 12)
-        ly = y + 34
-        for line in lines[:2]:
-            _centred(draw, cx, ly, line, lab_f, MUTED)
-            ly += 11
-    y += 58
-    _rule(draw, MARGIN, PAGE_W - MARGIN, y, FAINT, 1)
-    return y + 6
-
-
-# ------------------------------------------------------------------- heroes
-def _art_chart(draw, x, y, w, h):
-    draw.rectangle([x, y, x + w, y + h], fill=(28, 110, 60))
-    pts = [(x + 14, y + h - 18), (x + 60, y + h - 40), (x + 110, y + h - 22),
-           (x + 160, y + h - 46), (x + 210, y + h - 30), (x + w - 16, y + 14)]
-    draw.line(pts, fill=(255, 255, 255), width=4, joint="curve")
-    tip = pts[-1]
-    draw.polygon([(tip[0] + 2, tip[1] - 12), (tip[0] + 14, tip[1] - 2),
-                  (tip[0] - 2, tip[1] + 8)], fill=(255, 255, 255))
-    draw.line([(x + 14, y + h - 12), (x + w - 14, y + h - 12)],
-              fill=(255, 255, 255), width=1)
-
-
-def _art_satellite(draw, x, y, w, h):
-    draw.rectangle([x, y, x + w, y + h], fill=(16, 28, 52))
-    cx, cy = x + w // 2, y + h // 2 + 6
-    draw.ellipse([cx - 52, cy - 26, cx + 52, cy + 26],
-                 outline=(120, 160, 210), width=2)
-    for px, py in [(x + 30, y + 14), (x + 66, y + 52), (x + w - 34, y + 18),
-                   (x + w - 70, y + 50), (x + 48, y + 26)]:
-        draw.ellipse([px - 2, py - 2, px + 2, py + 2], fill=(255, 255, 255))
-    bx, by = cx - 8, cy - 8
-    draw.rectangle([bx, by, bx + 16, by + 16], fill=(212, 175, 55))
-    draw.rectangle([bx - 16, by + 3, bx, by + 13], fill=(90, 120, 170))
-    draw.rectangle([bx + 16, by + 3, bx + 32, by + 13], fill=(90, 120, 170))
-    draw.line([(bx + 8, by - 6), (bx + 8, by)], fill=(255, 255, 255), width=2)
-
-
-def _art_city(draw, x, y, w, h):
-    draw.rectangle([x, y, x + w, y + h], fill=(40, 44, 58))
-    base = y + h
-    for bx, bw, bh in [(x + 12, 34, 34), (x + 52, 44, 48), (x + 102, 30, 28),
-                       (x + 138, 40, 56), (x + 184, 36, 40), (x + 226, 42, 30),
-                       (x + 274, 28, 44)]:
-        draw.rectangle([bx, base - bh, bx + bw, base], fill=(18, 20, 30))
-    sx, sy = x + w - 46, y + 16
-    for ang in range(0, 360, 45):
-        import math
-        r = 12
-        dx = sx + int(r * math.cos(math.radians(ang)))
-        dy = sy + int(r * math.sin(math.radians(ang)))
-        draw.line([(sx, sy), (dx, dy)], fill=(230, 60, 40), width=2)
-    draw.ellipse([sx - 5, sy - 5, sx + 5, sy + 5], fill=(230, 60, 40))
-
-
 HEROES = [
-    ("MARKETS \u00b7 NEW YORK", "DOW ERASES 1,100-POINT LOSS TO CLOSE HIGHER",
-     "Dow closes at 50,182.95, up 164 points, as the S&P and Nasdaq finish lower.",
-     _art_chart, "50,183"),
-    ("SPACE \u00b7 USA", "FCC CLEARS 1 MILLION SPACEX SATELLITES",
-     "Starmind constellation will run AI data centres in orbit; first launch due by 2033.",
-     _art_satellite, "1m"),
-    ("WAR \u00b7 KYIV", "MISSILES HIT KYIV SHOPPING MALL; 7 INJURED",
-     "Ballistic strike late on Wednesday; 113 drones launched overnight, 87 shot down.",
-     _art_city, "7"),
+    {
+        "art": "chart",
+        "kicker": "MARKETS \u00b7 NEW YORK",
+        "headline": "Dow erases 1,100-point loss to close higher",
+        "deck": "Dow closes at 50,182.95, up 164 points, as the S&P and Nasdaq finish lower.",
+    },
+    {
+        "art": "orbit",
+        "kicker": "SPACE \u00b7 USA",
+        "headline": "FCC clears 1 million SpaceX satellites",
+        "deck": "Starmind constellation will run AI data centres in orbit; first launch due by 2033.",
+    },
+    {
+        "art": "city",
+        "kicker": "WAR \u00b7 KYIV",
+        "headline": "Missiles hit Kyiv shopping mall; 7 injured",
+        "deck": "Ballistic strike late on Wednesday; 113 drones launched overnight, 87 shot down.",
+    },
 ]
 
-
-def _heroes(draw, y):
-    gap = 12
-    cw = (CONTENT_W - 2 * gap) / 3.0
-    art_h = 68
-    card_h = 190
-    for i, (kick, head, deck, art, tag) in enumerate(HEROES):
-        x = MARGIN + i * (cw + gap)
-        draw.rectangle([x, y, x + cw, y + card_h], outline=CARD_LINE, width=1)
-        art(draw, x, y, cw, art_h)
-        lab_f = _font("sans_b", 11)
-        draw.text((x + 10, y + 8), tag, font=lab_f, fill=(255, 255, 255))
-        ix = x + 12
-        iw = cw - 24
-        cy = y + art_h + 8
-        kick_f = _font("sans_b", 10)
-        draw.text((ix, cy), kick, font=kick_f, fill=RED)
-        cy += 16
-        head_f, _ = _wrap_fit(draw, head, "serif_b", 19, iw)
-        hlines = _wrap(draw, head, head_f, iw)[:2]
-        for line in hlines:
-            draw.text((ix, cy), line, font=head_f, fill=INK)
-            cy += 23
-        deck_f = _font("sans", 12)
-        dlines = _wrap(draw, deck, deck_f, iw)[:2]
-        for line in dlines:
-            draw.text((ix, cy), line, font=deck_f, fill=MUTED)
-            cy += 16
-    return y + card_h
-
-
-def _section_head(draw, y, text):
-    f = _font("sans_b", 13)
-    draw.text((MARGIN, y), text, font=f, fill=RED)
-    y += 18
-    _rule(draw, MARGIN, PAGE_W - MARGIN, y, FAINT, 1)
-    return y + 6
-
-
-# -------------------------------------------------------------- medium items
 MEDIUMS = [
     ("MARKETS", "Nvidia slides 3.9% to $149.30 as AI sell-off deepens",
      "Second straight daily fall after Tuesday's 5.9% drop; intraday low $141.17."),
@@ -248,291 +80,422 @@ MEDIUMS = [
      "Second estimate lifts growth from 3.4%; corporate profits rose $206bn."),
     ("ECONOMY", "October PCE inflation holds at 3.8%; core PCE 3.3%",
      "Core rate is its highest in about three years; saving rate jumps to 4.1%."),
-    ("MIDDLE EAST", "Houthis claim attack on Saudi Arabia's Ras Tanura refinery",
-     "Largest Saudi refinery, 550,000 barrels a day; coalition says 4 drones shot down."),
+    ("MIDDLE EAST", "Houthis claim attack on Ras Tanura refinery",
+     "Largest Saudi refinery, 550,000 barrels a day; 4 drones shot down."),
     ("WAR", "Leaked data: at least 490,334 Russian soldiers dead",
-     "BBC/Mediazona analysis of Rosstat records; experts put the true toll higher."),
+     "BBC/Mediazona analysis of Rosstat records; true toll put higher."),
     ("WAR", "Ukraine damages 5 Russian aircraft at Savasleyka airbase",
-     "Three MiG-31 jets and two Su-34 bombers knocked out of operation 'for some time'."),
-    ("SPACE", "China launches Shenzhou-24; first foreign astronaut boards Tiangong",
-     "Pakistani payload specialist Muhammad Zeeshan Ali, 40, joins the crew for a week."),
+     "Three MiG-31 jets and two Su-34 bombers knocked out 'for some time'."),
+    ("SPACE", "Shenzhou-24 launches; first foreigner boards Tiangong",
+     "Muhammad Zeeshan Ali, 40, is the first Pakistani in orbit."),
     ("NIGERIA", "Nollywood legend Pete Edochie dies at 79",
-     "Veteran actor died at 12:30am in Enugu after a long battle with prostate cancer."),
+     "Veteran actor died at 12:30am in Enugu after a battle with prostate cancer."),
     ("SPORT", "Champions League shocks: PSG held, Bayern beaten",
-     "Lille win 2-1; Liverpool win 3-0; Barcelona win 4-1; Manchester United draw 2-2."),
+     "Lille beat Bayern 2-1; Liverpool won 3-0; Barcelona won 4-1; Utd drew 2-2."),
     ("TECH", "1Password discloses backend breach; vaults untouched",
-     "Attacker copied names and emails via an employee's GitHub account; no passwords taken."),
+     "Attacker copied names and emails via an employee's GitHub account."),
 ]
 
-
-def _mediums(draw, y):
-    gap = 20
-    col_w = (CONTENT_W - gap) / 2.0
-    row_h = 29
-    for idx, (tag, head, deck) in enumerate(MEDIUMS):
-        col = 0 if idx < 6 else 1
-        row = idx if idx < 6 else idx - 6
-        x = MARGIN + col * (col_w + gap)
-        yy = y + row * row_h
-        tag_f = _font("sans_b", 10)
-        tag_txt = tag + "  "
-        draw.text((x, yy), tag_txt, font=tag_f, fill=RED)
-        tx = x + _wide(draw, tag_txt, tag_f)
-        head_f, _ = _fit(draw, head, "sans_b", 13, col_w - (tx - x))
-        draw.text((tx, yy), head, font=head_f, fill=INK)
-        deck_f, _ = _fit(draw, deck, "sans", 10, col_w)
-        draw.text((x, yy + 16), deck, font=deck_f, fill=MUTED)
-    return y + 6 * row_h
-
-
-# --------------------------------------------------------------------- briefs
 BRIEFS = [
     "Jobless claims fall to 189,000; durable goods up 0.2%",
     "Fed Beige Book: 8 of 12 districts growing",
     "HP jumps 11.5% to $31.15 after Q4 beat",
-    "Deere Q4 profit misses as farm sales slide 15%",
+    "Deere Q4 profit misses as large-ag sales slide 15%",
     "Boehly-led group agrees Lukoil global assets deal",
     "KOSPI crashes 6.2%; Sensex jumps 1.8% the other way",
     "European stocks fall; STOXX 600 down 1.1%",
     "Brent jumps 3.5% to $94.61; gold slips 0.7%",
     "Ukraine hits two Rosneft refineries in Samara",
     "Poland plans no-fly zone on eastern border",
-    "Trump and Rutte urge Russia not to widen war",
-    "Iran says two tankers hit mines in Hormuz Strait",
-    "Kim tours nuclear sites, widens tactical weapons role",
-    "North Korea expels Swiss envoy, shuts office",
-    "EU Parliament votes 367\u2013268 on nature-law review",
-    "Colombia drops BRICS and development bank bid",
-    "CIA and spy chief's office hit by data breach",
-    "Neuralink gets FDA nod for ALS brain-implant trial",
-    "ALS trial biomarker shows 85% effect, p=0.04",
-    "Space brain organoids offer Alzheimer's clues",
-    "Anthropic rebuilds Claude API in Rust, cuts CPU 70%",
+    "Trump and Rutte urge Russia not to widen Ukraine war",
+    "Iran says two more tankers hit mines in Hormuz",
+    "Kim tours nuclear sites, orders wider tactical use",
+    "North Korea expels Swiss envoy, closes Pyongyang office",
+    "EU Parliament votes 367-268 to speed up assessments",
+    "Colombia abandons BRICS / New Development Bank bid",
+    "CIA and ODNI suffer breach of unclassified data",
+    "Neuralink gets FDA approval for LINK ALS brain trial",
+    "ALS trial biomarkers show 85% effect size, p=0.04",
+    "Brain organoids in space reveal Alzheimer's clues",
+    "Anthropic rebuilds Claude API in Rust; CPU down 70%",
     "Perplexity launches Time Machine search tool",
-    "XPENG unveils IRON humanoid robot for 2027",
-    "Toyota launches flex-fuel hybrid Innova in India",
-    "Lightning may strike up to 140% more often by 2100",
+    "XPENG unveils mass-production IRON humanoid robot",
+    "Toyota launches India's first flex-fuel strong hybrid",
+    "Lightning may strike 76% to 140% more often by 2100",
     "Steelers cut Aaron Rodgers after McCarthy criticism",
-    "Italy edge South Korea 2-1 into Davis Cup semi-finals",
+    "Italy beat South Korea 2-1 to reach Davis Cup semis",
     "South Africa crush Bangladesh by innings and 219 runs",
     "Cairo fuel-tanker fire kills at least 31",
     "Duran Duran guitarist Andy Taylor dies at 65",
-    "Pitt and Jolie settle Miraval winery battle",
-    "Ex-officer guilty of murdering Sydney couple",
+    "Pitt and Jolie settle Ch\u00e2teau Miraval winery battle",
+    "Ex-police officer guilty of murdering Sydney couple",
     "Nigeria jails Omokore 7 years over $1.6bn oil fraud",
-    "Gordon Ramsay to lead BBC Top Gear revival",
+    "Gordon Ramsay to lead BBC's Top Gear revival",
 ]
 
-
-def _brief_size(draw):
-    """Biggest brief size (11pt down) that keeps every brief on one line."""
-    gap = 12
-    col_w = (CONTENT_W - 2 * gap) / 3.0
-    limit = col_w - 16
-    size = 11.0
-    while size > 8.0:
-        f = _font("sans", size)
-        if all(_wide(draw, b, f) <= limit for b in BRIEFS):
-            return size
-        size -= 0.5
-    return 8.0
-
-
-def _briefs(draw, y):
-    size = _brief_size(draw)
-    f = _font("sans", size)
-    gap = 12
-    col_w = (CONTENT_W - 2 * gap) / 3.0
-    line_h = 14
-    for idx, brief in enumerate(BRIEFS):
-        col = idx % 3
-        row = idx // 3
-        x = MARGIN + col * (col_w + gap)
-        yy = y + row * line_h
-        draw.text((x, yy), "\u2022", font=f, fill=INK)
-        draw.text((x + 12, yy), brief, font=f, fill=INK)
-    return y + 12 * line_h, size
-
-
-# ------------------------------------------------------------------ timeline
 TIMELINE = [
     ("00:18", "Shenzhou-24 launches"),
-    ("13:30", "US GDP revised to 4.3%"),
-    ("21:00", "Dow closes at 50,182.95"),
+    ("14:30", "US GDP revised to 4.3%"),
+    ("22:00", "Dow closes at 50,182.95"),
     ("LATE", "Missiles hit Kyiv mall"),
 ]
 
+# Dotted world map: land spans (start_col, end_col) per row, 62 cols.
+LAND = {
+    1: [(3, 11), (38, 56)],
+    2: [(2, 13), (30, 34), (37, 58)],
+    3: [(2, 14), (29, 35), (37, 57)],
+    4: [(3, 13), (38, 56)],
+    5: [(4, 12), (29, 36), (39, 55)],
+    6: [(5, 11), (29, 37), (40, 54)],
+    7: [(9, 13), (30, 37), (41, 52)],
+    8: [(9, 13), (30, 36), (42, 50), (52, 55)],
+    9: [(10, 12), (31, 35), (44, 48)],
+    10: [(10, 12), (31, 34)],
+    11: [(10, 11), (32, 33), (50, 56)],
+    12: [(32, 32), (50, 55)],
+    13: [(51, 54)],
+}
 
-def _timeline(draw, y):
-    time_f = _font("sans_b", 11)
-    lab_f = _font("sans", 9)
-    line_y = y + 20
-    _rule(draw, MARGIN + 40, PAGE_W - MARGIN - 40, line_y, FAINT, 1)
-    span = CONTENT_W - 160
-    for i, (when, lab) in enumerate(TIMELINE):
-        cx = MARGIN + 80 + span * i / 3.0
-        _centred(draw, cx, y, when, time_f, RED)
-        draw.ellipse([cx - 5, line_y - 5, cx + 5, line_y + 5], fill=RED)
-        lines = _wrap(draw, lab, lab_f, 150)
-        ly = line_y + 10
-        for line in lines[:2]:
-            _centred(draw, cx, ly, line, lab_f, MUTED)
-            ly += 12
-    return line_y + 32
+PINS = {
+    1: (11, 3), 2: (43, 6), 3: (35, 3), 4: (38, 2), 5: (41, 2),
+    6: (50, 4), 7: (45, 7), 8: (29, 3), 9: (32, 2), 10: (31, 8),
+    11: (34, 6), 12: (55, 4), 13: (11, 8),
+}
 
-
-# ------------------------------------------------------------- dotted world
-LAND_ROWS = [
-    ".........################...................#########################...",
-    ".........################...................#########################...",
-    ".........################...................#########################...",
-    "........################...........##################################...",
-    "........################...........##################################...",
-    "........################...........##################################...",
-    "..........#############.............#######.########################....",
-    "..........############..............#######.########################....",
-    "..........###########...............################################....",
-    "............#######..................############################.......",
-    "............#######..................############################.......",
-    ".............#####...................###########################........",
-    "...................#######............##########..###########...........",
-    "...................#######............##########..#########.............",
-    "....................#######...........#########.....######..............",
-    "....................#######............#######..........................",
-    "....................#######............#######..........................",
-    ".....................#####.............######...........................",
-    ".....................#####..............####............................",
-    ".....................####.................................#########.....",
-    "......................###.................................#########.....",
-    "......................###.................................#########.....",
-    "...........................................................######.......",
-    "........................................................................",
-    "........................................................................",
-    "........................................................................",
-    "........................................................................",
-    "........................................................................",
+MAP_LEGEND = [
+    "1 New York \u00b7 2 Ras Tanura \u00b7 3 Kyiv \u00b7 4 Savasleyka \u00b7 5 Samara \u00b7 6 Jiuquan",
+    "7 Mumbai \u00b7 8 Strasbourg \u00b7 9 Warsaw \u00b7 10 Enugu \u00b7 11 Cairo \u00b7 12 Pyongyang \u00b7 13 Bogot\u00e1",
 ]
 
-PINS = [
-    (40.71, -74.0), (26.64, 50.16), (50.45, 30.52), (55.3, 42.5),
-    (53.19, 50.10), (39.77, 98.49), (19.08, 72.88), (48.58, 7.75),
-    (52.23, 21.01), (6.45, 7.50), (30.04, 31.24), (39.04, 125.76),
-    (4.71, -74.07),
-]
-PIN_KEY = ("1 New York (Dow) \u00b7 2 Ras Tanura (refinery) \u00b7 3 Kyiv (strike) "
-           "\u00b7 4 Savasleyka (airbase) \u00b7 5 Samara (refineries) \u00b7 6 Jiuquan "
-           "(launch) \u00b7 7 Mumbai (Sensex) \u00b7 8 Strasbourg (EU vote) \u00b7 9 Warsaw "
-           "(no-fly zone) \u00b7 10 Enugu (Edochie) \u00b7 11 Cairo (fire) \u00b7 12 Pyongyang "
-           "(Kim) \u00b7 13 Bogot\u00e1 (BRICS)")
 
+# ---------------------------------------------------------------- helpers
 
-def _grid_xy(lat, lon):
-    col = (lon + 180.0) / 360.0 * 72.0
-    row = (65.0 - lat) / 110.0 * 28.0
-    return col, row
-
-
-def _map_and_box(draw, y):
-    map_w, map_h = 552, 104
-    box_w = CONTENT_W - map_w - 12
-    box_x = MARGIN + map_w + 12
-    head_f = _font("sans_b", 11)
-    draw.text((MARGIN, y), "WHERE THE DAY HAPPENED", font=head_f, fill=RED)
-    my = y + 18
-    cell_w, cell_h = map_w / 72.0, map_h / 28.0
-    dot_c = (110, 105, 95)
-    for r, row in enumerate(LAND_ROWS):
-        padded = row.ljust(72, ".")[:72]
-        for c, ch in enumerate(padded):
-            if ch == "#":
-                px = MARGIN + c * cell_w + cell_w / 2
-                py = my + r * cell_h + cell_h / 2
-                draw.ellipse([px - 1.4, py - 1.4, px + 1.4, py + 1.4], fill=dot_c)
-    pin_f = _font("sans_b", 8)
-    # Two passes so a later pin's disc never paints over an earlier pin's
-    # number: close neighbours sit only a few pixels apart at this scale.
-    spots = []
-    for n, (lat, lon) in enumerate(PINS, start=1):
-        col, row = _grid_xy(lat, lon)
-        px = MARGIN + col * cell_w
-        py = my + row * cell_h
-        spots.append((px, py, str(n)))
-        draw.ellipse([px - 8, py - 8, px + 8, py + 8], fill=RED,
-                     outline=(255, 255, 255), width=1)
-    for px, py, label in spots:
-        lw = _wide(draw, label, pin_f)
-        draw.text((px - lw / 2, py - 6), label, font=pin_f, fill=(255, 255, 255))
-    key_f = _font("sans", 9)
-    ky = my + map_h + 6
-    for line in _wrap(draw, PIN_KEY, key_f, map_w):
-        draw.text((MARGIN, ky), line, font=key_f, fill=MUTED)
-        ky += 12
-    box_h = 160
-    draw.rectangle([box_x, y, box_x + box_w, y + box_h], outline=INK, width=2)
-    bx, by = box_x + 12, y + 10
-    bw = box_w - 24
-    draw.text((bx, by), "DATE CHECK", font=_font("sans_b", 12), fill=RED)
-    by += 20
-    body = ("Every story on this page happened or was first reported on "
-            "Wednesday 25 November 2026, and was checked against the day's "
-            "reporting. Nothing here is from another day.")
-    body_f = _font("sans", 11)
-    for line in _wrap(draw, body, body_f, bw):
-        draw.text((bx, by), line, font=body_f, fill=INK)
-        by += 14
-    by += 4
-    draw.text((bx, by), "HOW SURE", font=_font("sans_b", 12), fill=RED)
-    by += 20
-    leg_f = _font("sans", 10)
-    legends = [
-        ("CONFIRMED \u2014 official or on the record", True),
-        ("REPORTED \u2014 major outlet, same day", True),
-        ("DEVELOPING \u2014 tolls and counts may rise", False),
-    ]
-    for text, filled in legends:
-        cy = by + 5
-        if filled:
-            draw.ellipse([bx, cy - 4, bx + 8, cy + 4], fill=RED)
+def wrap(draw, text, fnt, max_w):
+    """Greedy word wrap; returns a list of lines that fit max_w."""
+    lines, cur = [], ""
+    for word in text.split():
+        trial = (cur + " " + word).strip()
+        if draw.textlength(trial, font=fnt) <= max_w:
+            cur = trial
         else:
-            draw.ellipse([bx, cy - 4, bx + 8, cy + 4], outline=RED, width=1)
-        draw.text((bx + 14, by), text, font=leg_f, fill=INK)
-        by += 14
-    foot_f = _font("sans", 9)
-    draw.text((bx, y + box_h - 14),
-              "Entry for make.fun bounty news-image-20261125 \u00b7 @obasiobo",
-              font=foot_f, fill=MUTED)
-    return y + box_h
+            if cur:
+                lines.append(cur)
+            cur = word
+    if cur:
+        lines.append(cur)
+    return lines
 
+
+def draw_lines(draw, x, y, lines, fnt, fill, leading):
+    for line in lines:
+        draw.text((x, y), line, font=fnt, fill=fill)
+        y += leading
+    return y
+
+
+def fit_font(draw, text, path, sizes, max_w):
+    """Largest font (from sizes, descending) in which text fits max_w."""
+    for size in sizes:
+        fnt = font(path, size)
+        if draw.textlength(text, font=fnt) <= max_w:
+            return fnt
+    return font(path, sizes[-1])
+
+
+def flow_kicker_headline(draw, x, y, kicker, headline, kf, hf, width, lead):
+    """Red kicker followed by the headline flowing on the same line(s)."""
+    gap = 8
+    kw = draw.textlength(kicker, font=kf) + gap
+    words, lines, cur, first = headline.split(), [], "", True
+    for word in words:
+        trial = (cur + " " + word).strip()
+        limit = width - kw if first else width
+        if draw.textlength(trial, font=hf) <= limit:
+            cur = trial
+        else:
+            lines.append(cur)
+            cur, first = word, False
+    if cur:
+        lines.append(cur)
+    draw.text((x, y), kicker, font=kf, fill=RED)
+    for i, line in enumerate(lines):
+        lx = x + kw if i == 0 else x
+        draw.text((lx, y + i * lead), line, font=hf, fill=INK)
+    return y + len(lines) * lead
+
+
+def rule(draw, y, weight=2):
+    draw.line([(MARGIN, y), (W - MARGIN, y)], fill=INK, width=weight)
+    return y + weight
+
+
+# ---------------------------------------------------------------- hero art
+
+def draw_chart(draw, x, y, w, h):
+    draw.rectangle([x, y, x + w, y + h], fill=GREEN)
+    pts = [(x + 10, y + 52), (x + 45, y + 38), (x + 80, y + 46),
+           (x + 115, y + 28), (x + 155, y + 36), (x + 195, y + 20),
+           (x + 235, y + 26), (x + 272, y + 12)]
+    draw.line(pts, fill=(255, 255, 255), width=3, joint="curve")
+    tip = pts[-1]
+    draw.polygon([(tip[0] + 14, tip[1] - 2), (tip[0] + 2, tip[1] - 7),
+                  (tip[0] + 2, tip[1] + 3)], fill=(255, 255, 255))
+    draw.text((x + 10, y + 6), "50,183", font=font(SANS_B, 14),
+              fill=(255, 255, 255))
+
+
+def draw_orbit(draw, x, y, w, h):
+    draw.rectangle([x, y, x + w, y + h], fill=NAVY)
+    for sx, sy in [(22, 14), (42, 48), (262, 18), (286, 50), (32, 52), (250, 52)]:
+        draw.ellipse([x + sx - 2, y + sy - 2, x + sx + 2, y + sy + 2],
+                     fill=(255, 255, 255))
+    draw.ellipse([x + 70, y + 8, x + 240, y + 54], outline=(143, 184, 232),
+                 width=2)
+    cx, cy = x + 155, y + 18
+    draw.rectangle([cx - 12, cy - 4, cx - 4, cy + 4], fill=(90, 140, 210))
+    draw.rectangle([cx + 4, cy - 4, cx + 12, cy + 4], fill=(90, 140, 210))
+    draw.rectangle([cx - 4, cy - 6, cx + 4, cy + 6], fill=(240, 200, 60))
+    draw.text((x + 10, y + 6), "1m", font=font(SANS_B, 14),
+              fill=(255, 255, 255))
+
+
+def draw_city(draw, x, y, w, h):
+    draw.rectangle([x, y, x + w, y + h], fill=DARK)
+    towers = [(15, 35), (40, 25), (68, 40), (95, 30), (130, 45),
+              (165, 32), (200, 42), (235, 35), (270, 45)]
+    for bx, top in towers:
+        draw.rectangle([x + bx, y + top, x + bx + 24, y + h], fill=(61, 61, 61))
+    for wx, wy in [(48, 34), (76, 48), (103, 38), (138, 52), (173, 40),
+                   (208, 50), (243, 44), (278, 52)]:
+        draw.rectangle([x + wx, y + wy, x + wx + 3, y + wy + 3],
+                       fill=(240, 200, 90))
+    bx, by = x + 268, y + 16
+    for dx, dy in [(0, -13), (9, -9), (13, 0), (9, 9), (0, 13),
+                   (-9, 9), (-13, 0), (-9, -9)]:
+        draw.line([(bx, by), (bx + dx, by + dy)], fill=(220, 60, 40), width=3)
+    draw.ellipse([bx - 4, by - 4, bx + 4, by + 4], fill=(255, 140, 60))
+    draw.text((x + 10, y + 6), "7", font=font(SANS_B, 14),
+              fill=(255, 255, 255))
+
+
+ART = {"chart": draw_chart, "orbit": draw_orbit, "city": draw_city}
+
+
+# ---------------------------------------------------------------- page
 
 def build():
-    img = Image.new("RGB", (PAGE_W, PAGE_H), PAPER)
-    draw = ImageDraw.Draw(img)
-    y = 16
-    y = _masthead(draw, y)
-    y = _numbers(draw, y)
-    y = _heroes(draw, y)
-    y += 4
-    y = _section_head(draw, y, "THE DAY'S TOP STORIES")
-    y = _mediums(draw, y)
-    y += 6
-    y = _section_head(draw, y, "MORE OF THE DAY \u2014 IN BRIEF")
-    y, brief_size = _briefs(draw, y)
-    y += 4
-    y = _timeline(draw, y)
+    img = Image.new("RGB", (W, H), CREAM)
+    d = ImageDraw.Draw(img)
+    y = 12
+
+    # top bar
+    d.text((MARGIN, y), "WEDNESDAY 25 NOVEMBER 2026",
+           font=font(SANS_B, 12), fill=INK)
+    right = "48 STORIES \u00b7 ONE DAY"
+    d.text((W - MARGIN - d.textlength(right, font=font(SANS_B, 12)), y),
+           right, font=font(SANS_B, 12), fill=INK)
+    y += 20
+
+    # masthead
+    title = "THE WORLD IN ONE DAY"
+    tf = font(SERIF_B, 52)
+    d.text(((W - d.textlength(title, font=tf)) / 2, y), title, font=tf, fill=INK)
+    y += 60
+    tag = "The world's news, verified against the day's reporting"
+    tagf = font(SERIF, 15)
+    d.text(((W - d.textlength(tag, font=tagf)) / 2, y), tag, font=tagf, fill=MUTED)
+    y += 24
+
+    # double rule
+    y = rule(d, y, 2)
+    y += 3
+    y = rule(d, y, 1)
+    y += 8
+
+    # numbers strip
+    col_w = CONTENT / len(STRIP)
+    num_f = font(SANS_B, 28)
+    lab_f = font(SANS_B, 9)
+    for i, (num, label) in enumerate(STRIP):
+        cx = MARGIN + i * col_w
+        nw = d.textlength(num, font=num_f)
+        d.text((cx + (col_w - nw) / 2, y), num, font=num_f, fill=RED)
+        lab_lines = wrap(d, label, lab_f, col_w - 8)
+        ly = y + 34
+        for line in lab_lines:
+            lw = d.textlength(line, font=lab_f)
+            d.text((cx + (col_w - lw) / 2, ly), line, font=lab_f, fill=INK)
+            ly += 10
+    y += 54
+    y = rule(d, y, 1)
+    y += 8
+
+    # hero cards
+    card_w = (CONTENT - 2 * 16) // 3
+    card_h = 156
+    art_h = 58
+    for i, hero in enumerate(HEROES):
+        cx = MARGIN + i * (card_w + 16)
+        d.rectangle([cx, y, cx + card_w, y + card_h], outline=PANEL_LINE, width=1)
+        ART[hero["art"]](d, cx + 1, y + 1, card_w - 2, art_h)
+        tx = cx + 9
+        ty = y + art_h + 6
+        d.text((tx, ty), hero["kicker"], font=font(SANS_B, 10), fill=RED)
+        ty += 15
+        head_lines = wrap(d, hero["headline"], font(SERIF_B, 18), card_w - 18)
+        ty = draw_lines(d, tx, ty, head_lines, font(SERIF_B, 18), INK, 21)
+        ty += 3
+        deck_lines = wrap(d, hero["deck"], font(SANS, 11), card_w - 18)
+        draw_lines(d, tx, ty, deck_lines, font(SANS, 11), INK, 14)
+    y += card_h + 8
+    y = rule(d, y, 1)
+    y += 8
+
+    # the day's top stories (mediums, two columns)
+    d.text((MARGIN, y), "THE DAY'S TOP STORIES", font=font(SANS_B, 13), fill=RED)
+    y += 16
+    col2_w = (CONTENT - 20) // 2
+    kf = font(SANS_B, 12)
+    hf = font(SANS_B, 13)
+    df = font(SANS, 11)
+    for row in range(0, len(MEDIUMS), 2):
+        heights = []
+        for side in range(2):
+            idx = row + side
+            if idx >= len(MEDIUMS):
+                heights.append(0)
+                continue
+            kicker, headline, deck = MEDIUMS[idx]
+            kw = d.textlength(kicker, font=kf) + 8
+            # count wrapped headline lines the same way the flow draws them
+            n_head = 1
+            cur = ""
+            first = True
+            for word in headline.split():
+                trial = (cur + " " + word).strip()
+                limit = col2_w - kw if first else col2_w
+                if d.textlength(trial, font=hf) <= limit:
+                    cur = trial
+                else:
+                    n_head += 1
+                    cur, first = word, False
+            dl = wrap(d, deck, df, col2_w)
+            heights.append(n_head * 15 + 2 + len(dl) * 13)
+        row_h = max(heights) + 4
+        for side in range(2):
+            idx = row + side
+            if idx >= len(MEDIUMS):
+                continue
+            kicker, headline, deck = MEDIUMS[idx]
+            sx = MARGIN + side * (col2_w + 20)
+            sy = flow_kicker_headline(d, sx, y, kicker, headline, kf, hf,
+                                      col2_w, 15)
+            dl = wrap(d, deck, df, col2_w)
+            draw_lines(d, sx, sy + 2, dl, df, INK, 13)
+        y += row_h
     y += 2
-    y = _map_and_box(draw, y)
-    return img, brief_size
+    y = rule(d, y, 1)
+    y += 8
 
+    # more of the day in brief (34 items, three columns)
+    d.text((MARGIN, y), "MORE OF THE DAY \u2014 IN BRIEF",
+           font=font(SANS_B, 13), fill=RED)
+    y += 16
+    col3_w = (CONTENT - 2 * 16) // 3
+    rows = (len(BRIEFS) + 2) // 3
+    row_h = 14
+    for r in range(rows):
+        for c in range(3):
+            idx = r + c * rows
+            if idx >= len(BRIEFS):
+                continue
+            bx = MARGIN + c * (col3_w + 16)
+            by = y + r * row_h
+            bf = fit_font(d, "\u2022  " + BRIEFS[idx], SANS, [11, 10, 9], col3_w)
+            d.text((bx, by), "\u2022  " + BRIEFS[idx], font=bf, fill=INK)
+    y += rows * row_h + 2
+    y = rule(d, y, 1)
+    y += 6
 
-def main(argv):
-    if len(argv) < 2:
-        print("usage: generate_image.py <output.png>")
-        return 2
-    img, brief_size = build()
-    img.save(argv[1], "PNG")
-    print(f"wrote {argv[1]} brief_size={brief_size}")
-    return 0
+    # timeline
+    line_y = y + 18
+    d.line([(MARGIN + 30, line_y), (W - MARGIN - 30, line_y)], fill=MUTED, width=1)
+    xs = [100, 380, 660, 920]
+    for (when, what), ex in zip(TIMELINE, xs):
+        wf = font(SANS_B, 12)
+        ww = d.textlength(when, font=wf)
+        d.text((ex - ww / 2, y), when, font=wf, fill=RED)
+        d.ellipse([ex - 5, line_y - 5, ex + 5, line_y + 5], fill=RED)
+        cf = font(SANS, 11)
+        cw = d.textlength(what, font=cf)
+        d.text((ex - cw / 2, line_y + 9), what, font=cf, fill=INK)
+    y = line_y + 24
+    y = rule(d, y, 1)
+    y += 6
+
+    # bottom: dotted map (left) and date-check box (right)
+    map_x, map_w = MARGIN, 560
+    box_x, box_w = MARGIN + 580, CONTENT - 580
+    d.text((map_x, y), "WHERE THE DAY HAPPENED", font=font(SANS_B, 11), fill=RED)
+    my = y + 18
+    dx, dy = 8, 4
+    for row, spans in LAND.items():
+        for start, end in spans:
+            for col in range(start, end + 1):
+                px, py = map_x + col * dx, my + row * dy
+                d.ellipse([px - 1, py - 1, px + 1, py + 1], fill=(120, 110, 95))
+    pf = font(SANS_B, 9)
+    for num, (col, row) in PINS.items():
+        px, py = map_x + col * dx, my + row * dy
+        d.ellipse([px - 7, py - 7, px + 7, py + 7], fill=RED,
+                  outline=(255, 255, 255), width=1)
+        label = str(num)
+        lw = d.textlength(label, font=pf)
+        d.text((px - lw / 2, py - 5), label, font=pf, fill=(255, 255, 255))
+    leg_y = my + 14 * dy + 8
+    for line in MAP_LEGEND:
+        lf = fit_font(d, line, SANS, [9, 8], map_w)
+        d.text((map_x, leg_y), line, font=lf, fill=MUTED)
+        leg_y += 12
+
+    # date-check box (height sized to its contents)
+    body = ("Every story on this page happened or was first reported on "
+            "Wednesday 25 November 2026, checked against the day's "
+            "reporting. Nothing here is from another day.")
+    body_lines = wrap(d, body, font(SANS, 11), box_w - 24)
+    box_h = 9 + 19 + len(body_lines) * 14 + 4 + 15 + 3 * 13 + 2 + 1 + 5 + 12 + 9
+    d.rectangle([box_x, y, box_x + box_w, y + box_h], outline=INK, width=2)
+    bx = box_x + 12
+    by = y + 9
+    d.text((bx, by), "DATE CHECK", font=font(SANS_B, 13), fill=RED)
+    by += 19
+    by = draw_lines(d, bx, by, body_lines, font(SANS, 11), INK, 14)
+    by += 4
+    d.text((bx, by), "HOW SURE", font=font(SANS_B, 11), fill=RED)
+    by += 15
+    for mark, text in [("\u25cf", "CONFIRMED \u2014 official or on the record"),
+                       ("\u25cf", "REPORTED \u2014 major outlet, same day"),
+                       ("\u25cb", "DEVELOPING \u2014 tolls and counts may rise")]:
+        d.text((bx, by), mark, font=font(SANS_B, 10), fill=RED)
+        d.text((bx + 14, by), text, font=font(SANS, 10), fill=INK)
+        by += 13
+    by += 2
+    d.line([(bx, by), (box_x + box_w - 12, by)], fill=MUTED, width=1)
+    by += 5
+    d.text((bx, by), "Entry for make.fun bounty news-image-20261125 \u00b7 @obasiobo",
+           font=font(SANS, 10), fill=MUTED)
+
+    y = max(leg_y, y + box_h) + 6
+    img.save(OUT, optimize=True)
+    print("saved:", OUT)
+    print("size:", img.size)
+    print("stories: heroes=%d mediums=%d briefs=%d total=%d"
+          % (len(HEROES), len(MEDIUMS), len(BRIEFS),
+             len(HEROES) + len(MEDIUMS) + len(BRIEFS)))
+    print("final y cursor:", y, "(canvas height %d)" % H)
+    return OUT
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv))
+    build()
